@@ -1,0 +1,367 @@
+<!--
+Project: High-quality single-file Phaser 3 platformer (ready to upload to GitHub)
+File: index.html
+How to use:
+1. Create a new GitHub repository (public or private).
+2. Add this file as `index.html` in the repository root.
+3. Enable GitHub Pages (Settings -> Pages -> source: main branch / root) or
+   simply open the file locally (best served via a local server).
+4. Open the GitHub Pages URL or the local server URL to play.
+
+Features in this single file:
+- Phaser 3 platformer basics (move, run, jump, double-jump)
+- Procedural simple level built from arrays (platforms, coins, enemies)
+- Camera follow, parallax background (drawn), HUD (score & lives)
+- Enemy patrol, player/enemy collision, coin collection
+- Mobile touch controls (left/right/jump) and keyboard
+- Simple sound effects via WebAudio (no external files)
+- Instructions and comments for customization
+
+Notes:
+- All visuals are drawn with Phaser graphics and simple shapes to keep a single-file
+  self-contained project. You can replace shapes with sprite images by loading assets
+  and replacing the create/draw calls.
+- If you want higher fidelity art, add an `assets/` folder to your repo and update
+  the loader in `preload()`.
+
+Enjoy! أنا جاهز أظبطلك الجرافيك بعد ما تجرب النسخة دي، ونضيف شخصيات أحلى وصوتيات حقيقية.
+--><!doctype html>
+
+<html lang="ar">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>هل أنت محقق؟ — لعبة منصات تجريبية</title>
+  <style>
+    html,body { height:100%; margin:0; background:#091029; color:#fff; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif }
+    #game-container { width:100%; height:100vh; overflow:hidden; display:flex; align-items:center; justify-content:center }
+    .hint { position: absolute; left: 16px; top: 12px; font-size:14px; opacity:0.9 }
+    .credits { position: absolute; right:16px; top:12px; font-size:13px; opacity:0.8 }
+    /* Mobile controls */
+    .touch-controls { position: absolute; left:0; right:0; bottom:12px; display:flex; justify-content:space-between; padding:0 24px; pointer-events:none }
+    .btn { width:64px; height:64px; border-radius:12px; background:rgba(255,255,255,0.08); display:flex; align-items:center; justify-content:center; pointer-events:auto; user-select:none }
+    .btn:active { transform:translateY(2px) }
+    .btn img{ width:34px; height:34px }
+    @media (min-width:900px){ .touch-controls{ display:none } }
+  </style>
+</head>
+<body>
+  <div id="game-container"></div>
+  <div class="hint">تحكم: ← → للحركة, مسافة للقفز — أو استخدم الأزرار على الموبايل</div>
+  <div class="credits">ارفع على GitHub → فعّل GitHub Pages → شارك اللينك</div>  <div class="touch-controls">
+    <div style="display:flex;gap:12px;align-items:center">
+      <div id="left-btn" class="btn">◀</div>
+      <div id="right-btn" class="btn">▶</div>
+    </div>
+    <div style="display:flex;align-items:center">
+      <div id="jump-btn" class="btn">⤒</div>
+    </div>
+  </div>  <script src="https://cdn.jsdelivr.net/npm/phaser@3.55.2/dist/phaser.min.js"></script>  <script>
+    // Game configuration
+    const config = {
+      type: Phaser.AUTO,
+      parent: 'game-container',
+      width: Math.min(window.innerWidth, 960),
+      height: Math.min(window.innerHeight, 640),
+      physics: {
+        default: 'arcade',
+        arcade: { gravity: { y: 1000 }, debug: false }
+      },
+      scale: {
+        mode: Phaser.Scale.FIT,
+        autoCenter: Phaser.Scale.CENTER_BOTH
+      },
+      scene: { preload, create, update }
+    };
+
+    const game = new Phaser.Game(config);
+
+    let player, cursors, platforms, coins, enemies, score = 0, scoreText, lives = 3, livesText, canDoubleJump = true;
+    let leftBtn, rightBtn, jumpBtn; // mobile controls
+
+    function preload() {
+      // No external assets are required for this single-file demo.
+      // If you want to use images, load them here, e.g:
+      // this.load.image('tiles', 'assets/tiles.png');
+    }
+
+    function create() {
+      // Responsive scale adjust
+      this.cameras.main.setBackgroundColor('#87ceeb'); // sky color
+
+      // Parallax background (simple)
+      drawParallax.call(this);
+
+      // Level layout defined as array of platform objects
+      const level = [
+        { x: 0, y: 560, w: 2000, h: 80 }, // ground
+        { x: 400, y: 460, w: 160, h: 20 },
+        { x: 700, y: 380, w: 160, h: 20 },
+        { x: 980, y: 300, w: 240, h: 20 },
+        { x: 1320, y: 420, w: 120, h: 20 },
+        { x: 1520, y: 340, w: 120, h: 20 },
+        { x: 1760, y: 260, w: 160, h: 20 }
+      ];
+
+      platforms = this.physics.add.staticGroup();
+      level.forEach(p => {
+        const g = this.add.rectangle(p.x + p.w/2, p.y + p.h/2, p.w, p.h, 0x3b2f8f).setOrigin(0.5);
+        this.physics.add.existing(g, true);
+        platforms.add(g);
+      });
+
+      // Player (simple rectangle with physics body)
+      player = this.add.rectangle(100, 450, 40, 56, 0xffe066);
+      this.physics.add.existing(player);
+      player.body.setCollideWorldBounds(true);
+      player.body.setBounce(0.05);
+      player.body.setSize(32, 56).setOffset(-16, -28);
+
+      this.physics.add.collider(player, platforms);
+
+      // Player animations simulated by tint changes
+      player._facing = 'right';
+
+      // Coins
+      coins = this.physics.add.group();
+      const coinPositions = [460, 740, 1020, 1340, 1540, 1780];
+      coinPositions.forEach((cx, i) => {
+        const coin = this.add.circle(cx, level[i+1]?.y - 40 || 500, 12, 0xffd700);
+        this.physics.add.existing(coin);
+        coin.body.setAllowGravity(false);
+        coins.add(coin);
+      });
+
+      this.physics.add.overlap(player, coins, collectCoin, null, this);
+
+      // Enemies
+      enemies = this.physics.add.group();
+      createEnemy(this, 880, 520, 120); // patrol x range
+      createEnemy(this, 1600, 300, 200);
+
+      this.physics.add.collider(enemies, platforms);
+      this.physics.add.collider(player, enemies, hitEnemy, null, this);
+
+      // Camera and world bounds
+      const worldWidth = 2000;
+      this.cameras.main.setBounds(0, 0, worldWidth, config.height);
+      this.physics.world.setBounds(0, 0, worldWidth, config.height);
+      this.cameras.main.startFollow(player, true, 0.08, 0.08);
+
+      // HUD
+      scoreText = this.add.text(16, 16, 'Score: 0', { fontSize: '20px', fill: '#fff' }).setScrollFactor(0);
+      livesText = this.add.text(16, 40, 'Lives: 3', { fontSize: '18px', fill: '#fff' }).setScrollFactor(0);
+
+      // Input
+      cursors = this.input.keyboard.createCursorKeys();
+      this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT);
+
+      // Mobile controls
+      leftBtn = document.getElementById('left-btn');
+      rightBtn = document.getElementById('right-btn');
+      jumpBtn = document.getElementById('jump-btn');
+
+      bindTouch(leftBtn, 'left');
+      bindTouch(rightBtn, 'right');
+      bindTouch(jumpBtn, 'jump');
+
+      // Simple instruction text on the map
+      const title = this.add.text(220, 24, 'مهمة: اجمع القطع واهرب من العدو', { fontSize: '22px', fontStyle: 'bold' }).setScrollFactor(0);
+
+      // Sound context
+      this.sfx = createSfx();
+
+      // Win condition when all coins collected
+      this.events.on('coinCollectedCheck', () => {
+        if (coins.countActive(true) === 0) {
+          showLevelComplete(this);
+        }
+      });
+    }
+
+    function update(time, delta) {
+      const speed = 220;
+      const runSpeed = this.input.keyboard.checkDown(this.input.keyboard.addKey('SHIFT')) ? 340 : 220;
+      let move = 0;
+
+      if ((cursors.left.isDown) || leftBtn.dataset.down === '1') { move = -1; }
+      else if ((cursors.right.isDown) || rightBtn.dataset.down === '1') { move = 1; }
+
+      const currentSpeed = (this.input.keyboard.addKey('SHIFT').isDown) ? runSpeed : speed;
+
+      if (move !== 0) {
+        player.body.setVelocityX(move * currentSpeed);
+        player._facing = move < 0 ? 'left' : 'right';
+      } else {
+        // friction
+        player.body.setVelocityX(player.body.velocity.x * 0.9);
+        if (Math.abs(player.body.velocity.x) < 10) player.body.setVelocityX(0);
+      }
+
+      // Jump
+      const jumpKeyDown = Phaser.Input.Keyboard.JustDown(cursors.space) || jumpBtn.dataset.pressed === '1';
+      if (jumpKeyDown) {
+        if (player.body.onFloor()) {
+          player.body.setVelocityY(-480);
+          canDoubleJump = true;
+          this.sfx.playBeep(440, 0.06);
+        } else if (canDoubleJump) {
+          player.body.setVelocityY(-420);
+          canDoubleJump = false;
+          this.sfx.playBeep(660, 0.06);
+        }
+      }
+
+      // small rotation effect while moving
+      player.rotation = Phaser.Math.Clamp(player.body.velocity.x / 800, -0.12, 0.12);
+
+      // update enemies movement
+      enemies.getChildren().forEach(e => {
+        if (!e._patrol) return;
+        if (e.x <= e._patrol.minX) e._dir = 1;
+        if (e.x >= e._patrol.maxX) e._dir = -1;
+        e.setVelocityX(e._dir * e._speed);
+      });
+
+      // update HUD (score could be animated)
+      scoreText.setText('Score: ' + score);
+      livesText.setText('Lives: ' + lives);
+    }
+
+    // -------- helper functions --------
+    function createEnemy(scene, x, y, range) {
+      const enemy = scene.add.rectangle(x, y - 20, 40, 40, 0xff4c4c);
+      scene.physics.add.existing(enemy);
+      enemy.body.setCollideWorldBounds(true);
+      enemy.body.setBounce(0);
+      enemy._patrol = { minX: x - range/2, maxX: x + range/2 };
+      enemy._dir = -1; enemy._speed = 80;
+      enemies.add(enemy);
+      return enemy;
+    }
+
+    function collectCoin(playerObj, coin) {
+      coin.destroy();
+      score += 10;
+      this.sfx.playBeep(880, 0.04);
+      this.events.emit('coinCollectedCheck');
+    }
+
+    function hitEnemy(playerObj, enemy) {
+      // Simple knockback and life loss
+      if (player.body.velocity.y > 150) {
+        // stomp!
+        enemy.destroy();
+        score += 30;
+        this.sfx.playBeep(1000, 0.07);
+        player.body.setVelocityY(-260);
+        return;
+      }
+      // otherwise take damage
+      loseLife(this);
+    }
+
+    function loseLife(scene) {
+      lives -= 1;
+      scene.sfx.playBeep(220, 0.2);
+      player.setFillStyle(0xff6b6b);
+      scene.time.delayedCall(300, () => player.setFillStyle(0xffe066));
+      if (lives <= 0) {
+        // game over
+        scene.scene.pause();
+        showGameOver(scene);
+      } else {
+        // respawn
+        player.x = Math.max(100, player.x - 120);
+        player.y = 450;
+        player.body.setVelocity(0,0);
+      }
+    }
+
+    function showGameOver(scene) {
+      const w = scene.cameras.main.width; const h = scene.cameras.main.height;
+      const panel = scene.add.rectangle(w/2, h/2, 420, 220, 0x000000, 0.75).setScrollFactor(0);
+      const txt = scene.add.text(w/2, h/2 - 20, 'Game Over', { fontSize:'36px', color:'#fff' }).setOrigin(0.5).setScrollFactor(0);
+      const sub = scene.add.text(w/2, h/2 + 30, `Score: ${score}`, { fontSize:'20px', color:'#fff' }).setOrigin(0.5).setScrollFactor(0);
+      const btn = scene.add.text(w/2, h/2 + 80, 'إعادة المحاولة', { fontSize:'18px', backgroundColor:'#fff', color:'#000', padding:8 }).setOrigin(0.5).setInteractive().setScrollFactor(0);
+      btn.on('pointerdown', () => { scene.scene.restart(); score = 0; lives = 3; });
+    }
+
+    function showLevelComplete(scene) {
+      scene.scene.pause();
+      const w = scene.cameras.main.width; const h = scene.cameras.main.height;
+      scene.add.rectangle(w/2, h/2, 420, 220, 0x062c51, 0.85).setScrollFactor(0);
+      scene.add.text(w/2, h/2 - 30, 'مستوى مكتمل!', { fontSize:'32px' }).setOrigin(0.5).setScrollFactor(0);
+      scene.add.text(w/2, h/2 + 10, `Score: ${score}`, { fontSize:'20px' }).setOrigin(0.5).setScrollFactor(0);
+      const share = scene.add.text(w/2, h/2 + 70, 'شارك على فيسبوك', { fontSize:'16px', backgroundColor:'#3b5998', color:'#fff', padding:8 }).setOrigin(0.5).setInteractive().setScrollFactor(0);
+      share.on('pointerdown', () => {
+        const url = encodeURIComponent(window.location.href);
+        const text = encodeURIComponent('لعبت لعبة منصة رهيبة! جربها دلوقتي 👾');
+        window.open(`https://www.facebook.com/sharer/sharer.php?u=${url}&quote=${text}`,'_blank');
+      });
+    }
+
+    function bindTouch(el, action) {
+      if (!el) return;
+      el.dataset.down = '0'; el.dataset.pressed = '0';
+      const start = (e) => { e.preventDefault(); el.dataset.down = '1'; if (action === 'jump') el.dataset.pressed = '1'; };
+      const end = (e) => { e.preventDefault(); el.dataset.down = '0'; if (action === 'jump') el.dataset.pressed = '0'; };
+      el.addEventListener('touchstart', start); el.addEventListener('mousedown', start);
+      el.addEventListener('touchend', end); el.addEventListener('mouseup', end);
+    }
+
+    function drawParallax() {
+      const scene = this;
+      // sky gradient using graphics
+      const g = scene.add.graphics();
+      g.fillGradientStyle(0x0b1f3a, 0x0b1f3a, 0x2b7aa8, 0x2b7aa8, 1);
+      g.fillRect(0, 0, config.width, config.height);
+      // distant mountains
+      const mountains = scene.add.graphics();
+      mountains.fillStyle(0x1b2b3a, 1);
+      mountains.beginPath();
+      mountains.moveTo(0, 420); mountains.lineTo(220, 300); mountains.lineTo(380, 420);
+      mountains.lineTo(620, 320); mountains.lineTo(840, 420);
+      mountains.lineTo(1200, 260); mountains.lineTo(1600, 420);
+      mountains.lineTo(2000, 300); mountains.lineTo(2200,420);
+      mountains.lineTo(0,420);
+      mountains.closePath(); mountains.fillPath();
+      mountains.setScrollFactor(0.3);
+
+      // sun
+      const sun = scene.add.circle(180, 120, 48, 0xffc857).setScrollFactor(0.2);
+
+      // decorative clouds
+      for (let i=0;i<6;i++){
+        const cx = 300 + i*280;
+        const cloud = scene.add.ellipse(cx, 120 + (i%2)*20, 140, 60).setAlpha(0.45).setScrollFactor(0.5);
+      }
+    }
+
+    // Simple WebAudio beeps creator (no external audio files)
+    function createSfx() {
+      const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      function playBeep(freq, duration){
+        try {
+          const o = audioCtx.createOscillator();
+          const g = audioCtx.createGain();
+          o.type = 'sine'; o.frequency.value = freq;
+          o.connect(g); g.connect(audioCtx.destination);
+          g.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+          g.gain.exponentialRampToValueAtTime(0.2, audioCtx.currentTime + 0.01);
+          o.start();
+          g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+          o.stop(audioCtx.currentTime + duration + 0.02);
+        } catch (e) { /* audio blocked on some browsers until user gesture */ }
+      }
+      return { playBeep };
+    }
+
+    // Handle resize to keep responsive
+    window.addEventListener('resize', () => {
+      const w = Math.min(window.innerWidth, 960); const h = Math.min(window.innerHeight, 640);
+      game.scale.resize(w, h);
+    });
+
+  </script></body>
+</html>
